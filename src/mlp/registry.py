@@ -121,7 +121,7 @@ class ElasticsearchRegistry:
                     "generation_id": graph.generation_id,
                     "run_id": graph.run_id,
                     "cluster": graph.cluster,
-                    "edge": _edge_document(edge),
+                    "edge": edge.to_dict(),
                 },
             )
             for edge in graph.edges
@@ -286,16 +286,6 @@ def _acl_document_id(run_id: str, acl: dict[str, str]) -> str:
 
     encoded = json.dumps([run_id, acl], sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-
-
-def _edge_document(edge: Any) -> dict[str, Any]:
-    from dataclasses import asdict
-
-    result = asdict(edge)
-    result["classification"] = edge.classification.value
-    for evidence in result["evidence"]:
-        evidence["classification"] = evidence["classification"].value
-    return result
 
 
 def _mappings() -> dict[str, Any]:

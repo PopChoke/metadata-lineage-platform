@@ -7,6 +7,8 @@ import logging
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .graph_io import parse_graph
+
 
 def _read_object(path: Path) -> dict:
     with path.open(encoding="utf-8") as file:
@@ -21,52 +23,12 @@ def load_results(directory: str | Path) -> dict:
     root = Path(directory)
     graph = _read_object(root / "lineage.json")
     quality = _read_object(root / "quality.json")
-    for key in ("run_id", "generation_id", "cluster"):
-        if not isinstance(graph.get(key), str) or not graph[key]:
-            raise ValueError(f"lineage.json must contain a non-empty {key}")
+    parse_graph(graph)
     if quality.get("run_id") != graph["run_id"]:
         raise ValueError("lineage.json and quality.json must belong to the same run")
-    if not isinstance(graph.get("nodes"), list) or not isinstance(graph.get("edges"), list):
-        raise ValueError("lineage.json must contain nodes and edges arrays")
     if not isinstance(quality.get("findings"), list):
         raise ValueError("quality.json must contain a findings array")
 
-    nodes = set()
-    for node in graph["nodes"]:
-        if not isinstance(node, dict) or any(
-            not isinstance(node.get(key), str) or not node[key]
-            for key in ("id", "type", "name", "cluster")
-        ):
-            raise ValueError("lineage.json contains an invalid node")
-        if node["id"] in nodes:
-            raise ValueError("lineage.json contains duplicate node IDs")
-        nodes.add(node["id"])
-    edges = set()
-    for edge in graph["edges"]:
-        if not isinstance(edge, dict) or any(
-            not isinstance(edge.get(key), str) or not edge[key]
-            for key in ("id", "source", "target", "type", "classification")
-        ):
-            raise ValueError("lineage.json contains an invalid edge")
-        if edge["id"] in edges or edge["source"] not in nodes or edge["target"] not in nodes:
-            raise ValueError("lineage.json contains duplicate edges or unknown endpoints")
-        if not isinstance(edge.get("evidence"), list) or not edge["evidence"]:
-            raise ValueError("lineage.json contains an edge without evidence")
-        for evidence in edge["evidence"]:
-            if not isinstance(evidence, dict) or any(
-                not isinstance(evidence.get(key), str) or not evidence[key]
-                for key in ("source_type", "source_id", "run_id", "rule", "rule_version")
-            ):
-                raise ValueError("lineage.json contains invalid edge evidence")
-            if evidence["run_id"] != graph["run_id"]:
-                raise ValueError("lineage.json contains evidence from a different run")
-            if not isinstance(evidence.get("details"), dict):
-                raise ValueError("lineage.json contains invalid evidence details")
-            if not isinstance(evidence.get("limitations"), list) or any(
-                not isinstance(item, str) for item in evidence["limitations"]
-            ):
-                raise ValueError("lineage.json contains invalid evidence limitations")
-        edges.add(edge["id"])
     for finding in quality["findings"]:
         if not isinstance(finding, dict) or any(
             not isinstance(finding.get(key), str) or not finding[key]

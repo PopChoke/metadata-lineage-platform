@@ -14,9 +14,10 @@ Status definitions follow the master prompt. `VALIDATED` requires direct evidenc
 | Local visual explorer | INTEGRATION_TESTED | Loopback HTTP/API and browser interactions tested using synthetic artifacts; existing live result files accepted locally. Read-only and unauthenticated. |
 | Elasticsearch publication and history lookup | INTEGRATION_TESTED | Elasticsearch 9.7.0: synthetic templates, bulk publishing, manifests, retrieval, idempotent retry, evidence and per-item failure validated. Comparison and concurrency remain open. |
 | Collector live CLI integration | INTEGRATION_TESTED | `run --config` invoked the separately installed collector against a Confluent Cloud test cluster. |
-| Portable full installation | IMPLEMENTED | Full extra and pinned collector installation tested in a clean Windows environment; Linux wheel smoke test added to CI but not yet run. |
+| Built-in Kafka collection | UNIT_TESTED | Internal collector tested offline against raw contract 1.0; live integration of this implementation remains unvalidated. Independent package unchanged. |
+| Portable full installation | IMPLEMENTED | Full wheel and built-in collector tested in a clean Windows environment without the external package; Linux wheel smoke test added to CI but not yet run for this change. |
 | API, historical comparisons, migration coverage | NOT_STARTED | See roadmap and known limitations. |
-| Focused automated suite | UNIT_TESTED | Offline: 38 passed, 1 opt-in live test skipped. Earlier Elasticsearch integration: 1 passed. Windows/Python 3.12. |
+| Focused automated suite | UNIT_TESTED | Offline: 64 passed, 1 opt-in live test skipped. Earlier Elasticsearch integration: 1 passed. Windows/Python 3.12. |
 | Lint | VALIDATED | `python -m ruff check .`: passed. |
 | Distribution build | VALIDATED | `python -m build`: wheel and source distribution built locally; explorer assets included. |
 | End-to-end offline CLI | UNIT_TESTED | Synthetic contract through quality, lineage, ACL access, Excel export, and direct impact paths. |

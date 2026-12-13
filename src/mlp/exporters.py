@@ -30,7 +30,7 @@ def graph_csv(graph: Graph) -> dict[str, str]:
                 edge.target,
                 edge.type,
                 edge.classification.value,
-                json.dumps([_evidence_dict(item) for item in edge.evidence]),
+                json.dumps([item.to_dict() for item in edge.evidence]),
             )
             for edge in graph.edges
         ),
@@ -53,19 +53,6 @@ def _safe_cell(value: Any) -> Any:
     if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
         return "'" + value
     return value
-
-
-def _evidence_dict(evidence: Any) -> dict[str, Any]:
-    return {
-        "source_type": evidence.source_type,
-        "source_id": evidence.source_id,
-        "run_id": evidence.run_id,
-        "rule": evidence.rule,
-        "rule_version": evidence.rule_version,
-        "classification": evidence.classification.value,
-        "details": evidence.details,
-        "limitations": evidence.limitations,
-    }
 
 
 def graph_graphml(graph: Graph) -> str:
@@ -104,7 +91,7 @@ def graph_graphml(graph: Graph) -> str:
             edge.classification.value
         )
         ET.SubElement(edge_element, f"{{{namespace}}}data", key="evidence").text = json.dumps(
-            [_evidence_dict(item) for item in edge.evidence], ensure_ascii=False
+            [item.to_dict() for item in edge.evidence], ensure_ascii=False
         )
     return ET.tostring(root, encoding="unicode", xml_declaration=True)
 

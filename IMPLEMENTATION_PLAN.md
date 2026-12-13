@@ -8,7 +8,7 @@ The release boundary is Kafka V1. This plan tracks work, not a claim that the fu
 4. Persistence — add Elasticsearch object indexing, then run manifests, safe authoritative promotion, retrieval, consistency/history, and partial-failure recovery.
 5. Identity and inference — add versioned generic/Infrabel rules and resolve only with explicit evidence; cover ACL wildcard/prefix/DENY semantics.
 6. Product services — complete query, generation comparison, migration scenarios, Excel and quality interfaces.
-7. Collection and integration — use the existing collector package; validate local offline artifacts first, then authorized Kafka and Elasticsearch environments.
+7. Collection and integration — maintain an internal Kafka collector compatible with raw contract 1.0; validate local offline artifacts first, then authorized Kafka and Elasticsearch environments.
 8. Delivery — packaging, provider-neutral CI examples, contract/integration suites, performance and operations documentation, traceability and final review.
 
 ## Immediate next action

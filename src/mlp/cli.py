@@ -1,6 +1,7 @@
 """Provider-independent CLI for offline workflows and Elasticsearch publication."""
 
 import argparse
+import importlib
 import json
 import logging
 import os
@@ -9,19 +10,16 @@ import sys
 from typing import Any
 from urllib.parse import urlsplit
 
-from .config import elasticsearch_settings, load_config, workflow_settings
+from .config import elasticsearch_settings, kafka_settings, load_config, workflow_settings
 from .explore import serve
 from .exporters import graph_csv, graph_excel, graph_graphml, graph_json, graph_mermaid
+from .graph_io import load_graph
 from .impact import analyze_impact
 from .ingest import normalize_collection
 from .lineage import access_for_resource, generate_lineage, traverse
-from .models import Classification, Edge, Evidence, Graph, Node
-from .quality import (
-    check_lineage_quality,
-    check_metadata_quality,
-    findings_to_dict,
-)
+from .quality import findings_to_dict
 from .registry import ElasticsearchRegistry
+from .workflow import analyze_snapshot
 
 
 def _read_json(path: str) -> Any:
@@ -33,40 +31,6 @@ def _write_json(path: str, data: Any) -> None:
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-
-def _load_graph(path: str) -> Graph:
-    payload = _read_json(path)
-    if not isinstance(payload, dict):
-        raise ValueError("Graph file must contain a JSON object")
-    nodes = tuple(Node(**node) for node in payload["nodes"])
-    edges = tuple(
-        Edge(
-            id=edge["id"],
-            source=edge["source"],
-            target=edge["target"],
-            type=edge["type"],
-            classification=Classification(edge["classification"]),
-            evidence=tuple(
-                Evidence(
-                    **{
-                        **item,
-                        "classification": Classification(item["classification"]),
-                        "limitations": tuple(item.get("limitations", ())),
-                    }
-                )
-                for item in edge["evidence"]
-            ),
-        )
-        for edge in payload["edges"]
-    )
-    return Graph(
-        payload["generation_id"],
-        payload["run_id"],
-        payload["cluster"],
-        nodes,
-        edges,
-    )
 
 
 def _load_rules(path: str | None) -> dict[str, str]:
@@ -113,15 +77,28 @@ def _registry(
     )
 
 
+def _publication_registry(args: argparse.Namespace) -> ElasticsearchRegistry:
+    if args.config:
+        settings = elasticsearch_settings(load_config(args.config), args)
+        return _registry(settings.url, settings.index_prefix, ca_certs=settings.ca_certs)
+    if not args.elasticsearch:
+        raise ValueError("Provide --elasticsearch or --config")
+    return _registry(
+        args.elasticsearch, args.index_prefix if args.index_prefix is not None else "mlp",
+        ca_certs=args.elasticsearch_ca_certs,
+    )
+
+
 def _collect_kafka(config: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    from .collectors import kafka
+
     try:
-        from kafka_metadata_collector import ConnectionConfig, collect
+        importlib.import_module("confluent_kafka.admin")
     except ImportError as exc:
         raise RuntimeError(
-            "Install MLP with the full extra and a trusted kafka-metadata-collector "
-            "0.2.x distribution before collecting; see the installation instructions"
+            "The Kafka client is unavailable; install MLP with the kafka or full extra"
         ) from exc
-    settings = ConnectionConfig(
+    settings = kafka.ConnectionConfig(
         cluster_name=config["cluster_name"],
         bootstrap_servers=config["bootstrap_servers"],
         username=os.environ.get("KAFKA_USERNAME", ""),
@@ -129,7 +106,7 @@ def _collect_kafka(config: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         ca_location=config.get("ca_location"),
         timeout=float(config.get("timeout", 30)),
     )
-    result = collect(settings)
+    result = kafka.collect(settings)
     return result.status, result.to_dict()
 
 
@@ -156,21 +133,40 @@ def _run(args: argparse.Namespace) -> int:
 
     if args.command == "metadata" and args.metadata_command == "publish":
         snapshot = normalize_collection(_read_json(args.input))
-        print(json.dumps(_registry(args.elasticsearch, args.index_prefix).publish_metadata(snapshot)))
+        print(json.dumps(_publication_registry(args).publish_metadata(snapshot)))
         return 0
 
     if args.command == "metadata" and args.metadata_command == "collect":
-        config = _read_json(args.config)
-        if not isinstance(config, dict):
-            raise ValueError("Collection config must be a JSON object")
-        allowed = {"cluster_name", "bootstrap_servers", "ca_location", "timeout"}
-        unknown = set(config) - allowed
-        if unknown:
-            raise ValueError(
-                f"Unsupported collection config keys: {', '.join(sorted(unknown))}; "
-                "credentials must come from environment variables"
-            )
+        if Path(args.config).suffix.lower() in {".yaml", ".yml"}:
+            settings = kafka_settings(load_config(args.config), args)
+            config = {
+                "cluster_name": settings.cluster_name,
+                "bootstrap_servers": settings.bootstrap_servers,
+                "ca_location": settings.ca_location,
+                "timeout": settings.timeout,
+            }
+        else:
+            config = _read_json(args.config)
+            if not isinstance(config, dict):
+                raise ValueError("Collection config must be a JSON object")
+            allowed = {"cluster_name", "bootstrap_servers", "ca_location", "timeout"}
+            unknown = set(config) - allowed
+            if unknown:
+                raise ValueError(
+                    f"Unsupported collection config keys: {', '.join(sorted(unknown))}; "
+                    "credentials must come from environment variables"
+                )
+            for key, override in (
+                ("cluster_name", args.cluster_name),
+                ("bootstrap_servers", args.bootstrap_servers),
+                ("ca_location", args.kafka_ca_location),
+                ("timeout", args.kafka_timeout),
+            ):
+                if override is not None:
+                    config[key] = override
         status, result = _collect_kafka(config)
+        if args.output:
+            _write_json(args.output, result)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return {"success": 0, "partial": 1, "failed": 2}[status]
 
@@ -201,7 +197,7 @@ def _run(args: argparse.Namespace) -> int:
         return 0
 
     if args.command == "lineage" and args.lineage_command in {"upstream", "downstream"}:
-        graph = _load_graph(args.graph)
+        graph = load_graph(args.graph)
         node = next(
             (
                 node
@@ -222,7 +218,7 @@ def _run(args: argparse.Namespace) -> int:
         return 0
 
     if args.command == "lineage" and args.lineage_command == "access":
-        graph = _load_graph(args.graph)
+        graph = load_graph(args.graph)
         print(
             json.dumps(
                 access_for_resource(graph, args.resource),
@@ -233,7 +229,7 @@ def _run(args: argparse.Namespace) -> int:
         return 0
 
     if args.command == "lineage" and args.lineage_command == "export":
-        graph = _load_graph(args.graph)
+        graph = load_graph(args.graph)
         if args.format == "json":
             Path(args.output).parent.mkdir(parents=True, exist_ok=True)
             Path(args.output).write_text(graph_json(graph) + "\n", encoding="utf-8")
@@ -254,17 +250,15 @@ def _run(args: argparse.Namespace) -> int:
         return 0
 
     if args.command == "lineage" and args.lineage_command == "publish":
-        print(json.dumps(_registry(args.elasticsearch, args.index_prefix).publish_lineage(_load_graph(args.graph))))
+        print(json.dumps(_publication_registry(args).publish_lineage(load_graph(args.graph))))
         return 0
 
     if args.command == "quality":
         snapshot = normalize_collection(_read_json(args.input))
-        metadata_findings = check_metadata_quality(snapshot)
-        graph = generate_lineage(
+        _, findings = analyze_snapshot(
             snapshot,
             principal_applications=_load_rules(args.rules),
         )
-        findings = metadata_findings + check_lineage_quality(snapshot, graph)
         report = {"run_id": snapshot.collection_id, "findings": findings_to_dict(findings)}
         if args.output:
             _write_json(args.output, report)
@@ -272,7 +266,7 @@ def _run(args: argparse.Namespace) -> int:
         return 1 if any(item.severity == "error" for item in findings) else 0
 
     if args.command == "impact":
-        graph = _load_graph(args.graph)
+        graph = load_graph(args.graph)
         scenario = _read_json(args.scenario)
         if not isinstance(scenario, dict):
             raise ValueError("Impact scenario must be a JSON object")
@@ -335,11 +329,7 @@ def _run(args: argparse.Namespace) -> int:
         if collection is not None:
             _write_json(str(output_dir / "collection.json"), collection)
 
-        # Quality is evaluated before graph generation, even though its access evidence
-        # is derived by the same deterministic rules.
-        metadata_findings = check_metadata_quality(snapshot)
-        graph = generate_lineage(snapshot, principal_applications=rules)
-        findings = metadata_findings + check_lineage_quality(snapshot, graph)
+        graph, findings = analyze_snapshot(snapshot, principal_applications=rules)
         _write_json(str(output_dir / "quality.json"), {
             "run_id": snapshot.collection_id,
             "findings": findings_to_dict(findings),
@@ -376,12 +366,19 @@ def _parser() -> argparse.ArgumentParser:
     metadata_commands = metadata.add_subparsers(dest="metadata_command", required=True)
     collect = metadata_commands.add_parser("collect")
     collect.add_argument("--config", required=True)
+    collect.add_argument("--output")
+    collect.add_argument("--cluster-name")
+    collect.add_argument("--bootstrap-servers")
+    collect.add_argument("--kafka-ca-location")
+    collect.add_argument("--kafka-timeout", type=float)
     validate = metadata_commands.add_parser("validate")
     validate.add_argument("--input", required=True)
     publish_metadata = metadata_commands.add_parser("publish")
     publish_metadata.add_argument("--input", required=True)
-    publish_metadata.add_argument("--elasticsearch", required=True)
-    publish_metadata.add_argument("--index-prefix", default="mlp")
+    publish_metadata.add_argument("--config")
+    publish_metadata.add_argument("--elasticsearch")
+    publish_metadata.add_argument("--index-prefix")
+    publish_metadata.add_argument("--elasticsearch-ca-certs")
 
     lineage = commands.add_parser("lineage")
     lineage_commands = lineage.add_subparsers(dest="lineage_command", required=True)
@@ -405,8 +402,10 @@ def _parser() -> argparse.ArgumentParser:
     export.add_argument("--output", required=True)
     publish_lineage = lineage_commands.add_parser("publish")
     publish_lineage.add_argument("--graph", required=True)
-    publish_lineage.add_argument("--elasticsearch", required=True)
-    publish_lineage.add_argument("--index-prefix", default="mlp")
+    publish_lineage.add_argument("--config")
+    publish_lineage.add_argument("--elasticsearch")
+    publish_lineage.add_argument("--index-prefix")
+    publish_lineage.add_argument("--elasticsearch-ca-certs")
 
     quality = commands.add_parser("quality")
     quality.add_argument("check", nargs="?", choices=("check",), default="check")

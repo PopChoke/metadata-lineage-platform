@@ -8,6 +8,7 @@ import pytest
 
 from mlp.cli import main
 from mlp.explore import create_server, load_results
+from mlp.graph_io import load_graph
 from mlp.ingest import normalize_collection
 from mlp.lineage import generate_lineage
 from mlp.quality import check_quality, findings_to_dict
@@ -95,6 +96,42 @@ def test_explorer_rejects_duplicate_nodes_and_malformed_json(results):
     graph_file.write_text("{", encoding="utf-8")
     with pytest.raises(json.JSONDecodeError):
         load_results(results)
+
+
+@pytest.mark.parametrize(
+    "problem", ["endpoint", "duplicate", "provenance", "classification", "evidence"]
+)
+def test_cli_and_explorer_reject_the_same_invalid_graphs(results, capsys, problem):
+    graph_file = results / "lineage.json"
+    graph = json.loads(graph_file.read_text(encoding="utf-8"))
+    if problem == "endpoint":
+        graph["edges"][0]["target"] = "unknown-node"
+    elif problem == "duplicate":
+        graph["edges"].append(graph["edges"][0])
+    elif problem == "provenance":
+        graph["edges"][0]["evidence"][0]["run_id"] = "another-run"
+    elif problem == "classification":
+        graph["edges"][0]["classification"] = "invalid"
+    else:
+        graph["edges"][0]["evidence"][0]["limitations"] = "invalid"
+    graph_file.write_text(json.dumps(graph), encoding="utf-8")
+
+    with pytest.raises(ValueError) as error:
+        load_results(results)
+    output = results / "export.json"
+    assert main([
+        "lineage", "export", "--graph", str(graph_file), "--format", "json",
+        "--output", str(output),
+    ]) == 2
+    assert str(error.value) in capsys.readouterr().err
+    assert not output.exists()
+
+
+def test_graph_loader_round_trips_existing_result(results):
+    path = results / "lineage.json"
+    expected = json.loads(path.read_text(encoding="utf-8"))
+    actual = json.loads(json.dumps(load_graph(path).to_dict()))
+    assert actual == expected
 
 
 def test_explorer_reports_missing_files_before_starting(tmp_path, capsys):

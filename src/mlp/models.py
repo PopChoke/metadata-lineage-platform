@@ -76,6 +76,11 @@ class Evidence:
     details: dict[str, Any]
     limitations: tuple[str, ...] = ()
 
+    def to_dict(self) -> dict[str, Any]:
+        result = asdict(self)
+        result["classification"] = self.classification.value
+        return result
+
 
 @dataclass(frozen=True)
 class Edge:
@@ -85,6 +90,16 @@ class Edge:
     type: str
     classification: Classification
     evidence: tuple[Evidence, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "source": self.source,
+            "target": self.target,
+            "type": self.type,
+            "classification": self.classification.value,
+            "evidence": tuple(item.to_dict() for item in self.evidence),
+        }
 
 
 @dataclass(frozen=True)

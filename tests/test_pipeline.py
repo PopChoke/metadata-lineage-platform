@@ -159,6 +159,35 @@ def test_metadata_quality_can_run_before_lineage_generation():
     assert [finding.rule for finding in findings] == ["cluster-id-unavailable"]
 
 
+def test_snapshot_workflow_runs_metadata_checks_before_lineage(monkeypatch):
+    from mlp import workflow
+
+    snapshot = normalize_collection(collection())
+    calls = []
+    check_metadata = workflow.check_metadata_quality
+    generate = workflow.generate_lineage
+    check_lineage = workflow.check_lineage_quality
+
+    def metadata(value):
+        calls.append("metadata")
+        return check_metadata(value)
+
+    def lineage(value, **kwargs):
+        calls.append("lineage")
+        return generate(value, **kwargs)
+
+    def evidence(value, graph):
+        calls.append("evidence")
+        return check_lineage(value, graph)
+
+    monkeypatch.setattr(workflow, "check_metadata_quality", metadata)
+    monkeypatch.setattr(workflow, "generate_lineage", lineage)
+    monkeypatch.setattr(workflow, "check_lineage_quality", evidence)
+    graph, findings = workflow.analyze_snapshot(snapshot)
+    assert calls == ["metadata", "lineage", "evidence"]
+    assert findings == check_quality(snapshot, graph)
+
+
 def test_open_exports_preserve_data_and_graphml_is_parseable():
     snapshot = normalize_collection(
         collection([acl("input", "=malicious", "WRITE")])
@@ -171,6 +200,49 @@ def test_open_exports_preserve_data_and_graphml_is_parseable():
     assert "flowchart LR" in mermaid
     assert csv_nodes[2].startswith("'=")
     assert xml.tag.endswith("graphml")
+
+
+def test_evidence_provenance_survives_exports_access_and_publication(monkeypatch):
+    source_acl = acl("input", "User:producer", "WRITE")
+    snapshot = normalize_collection(collection([source_acl]))
+    graph = generate_lineage(snapshot)
+    edge = graph.edges[0]
+    csv_row = next(csv.DictReader(graph_csv(graph)["edges.csv"].splitlines()))
+    csv_evidence = json.loads(csv_row["evidence"])[0]
+    xml = ET.fromstring(graph_graphml(graph))
+    ns = {"g": "http://graphml.graphdrawing.org/xmlns"}
+    xml_evidence = json.loads(xml.find(".//g:edge/g:data[@key='evidence']", ns).text)[0]
+    access_evidence = access_for_resource(graph, "User:producer")[0]["evidence"][0]
+    published = []
+    registry = ElasticsearchRegistry(object())
+
+    def publish(documents):
+        published.extend(document for _, _, document in documents)
+        return {"indexed": len(documents), "failed": 0}
+
+    monkeypatch.setattr(registry, "_publish", publish)
+    registry.publish_lineage(graph)
+    published_edge = next(item["edge"] for item in published if item["kind"] == "edge")
+    assert isinstance(published_edge["evidence"], tuple)
+    persisted_evidence = published_edge["evidence"][0]
+    expected = {
+        "source_type": "kafka_acl",
+        "source_id": edge.evidence[0].source_id,
+        "run_id": snapshot.collection_id,
+        "rule": "acl-write-authorization",
+        "rule_version": edge.evidence[0].rule_version,
+        "classification": "AUTHORIZED",
+        "details": {
+            "acl": source_acl, "requested_operation": "WRITE",
+            "host_scope": "*", "matching_denies": [],
+        },
+        "limitations": [
+            "Authorization evidence does not prove message traffic.",
+            "Observed client identity, group membership, and runtime traffic were not collected.",
+        ],
+    }
+    for evidence in (csv_evidence, xml_evidence, access_evidence, persisted_evidence):
+        assert json.loads(json.dumps(evidence)) == expected
 
 
 def test_excel_export_has_filters_and_escapes_formula_cells(tmp_path):

@@ -308,13 +308,7 @@ def access_for_resource(graph: Graph, resource: str) -> list[dict[str, Any]]:
                 "related_resource": asdict(other),
                 "access": "consume" if edge.type == "authorized_read" else "produce",
                 "classification": edge.classification.value,
-                "evidence": [
-                    {
-                        **asdict(item),
-                        "classification": item.classification.value,
-                    }
-                    for item in edge.evidence
-                ],
+                "evidence": [item.to_dict() for item in edge.evidence],
             }
         )
     return sorted(

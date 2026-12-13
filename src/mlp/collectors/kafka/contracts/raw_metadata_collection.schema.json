@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://infrabel.internal/schemas/kafka-metadata-collector/raw-metadata-collection/1.0",
+  "title": "Kafka Raw Metadata Collection",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "collection_id",
+    "cluster_name",
+    "cluster_id",
+    "started_at",
+    "finished_at",
+    "status",
+    "topics",
+    "acls"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "collection_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "cluster_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "cluster_id": {
+      "type": ["string", "null"],
+      "minLength": 1
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "finished_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "status": {
+      "enum": ["success", "partial", "failed"]
+    },
+    "topics": {
+      "$ref": "#/$defs/topicSection"
+    },
+    "acls": {
+      "$ref": "#/$defs/aclSection"
+    }
+  },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["category"],
+      "properties": {
+        "category": {
+          "enum": ["timeout", "authorization", "authentication", "connection", "kafka", "unexpected"]
+        },
+        "code": {
+          "type": ["integer", "null"]
+        }
+      }
+    },
+    "topic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "partition_count", "replication_factors"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "partition_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "replication_factors": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "topicSection": {
+      "allOf": [
+        {"$ref": "#/$defs/section"},
+        {
+          "properties": {
+            "items": {
+              "type": ["array", "null"],
+              "items": {"$ref": "#/$defs/topic"}
+            }
+          }
+        }
+      ]
+    },
+    "acl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "resource_type",
+        "resource_name",
+        "resource_pattern_type",
+        "principal",
+        "host",
+        "operation",
+        "permission_type"
+      ],
+      "properties": {
+        "resource_type": {"type": "string", "minLength": 1},
+        "resource_name": {"type": "string"},
+        "resource_pattern_type": {"type": "string", "minLength": 1},
+        "principal": {"type": "string", "minLength": 1},
+        "host": {"type": "string", "minLength": 1},
+        "operation": {"type": "string", "minLength": 1},
+        "permission_type": {"type": "string", "minLength": 1}
+      }
+    },
+    "aclSection": {
+      "allOf": [
+        {"$ref": "#/$defs/section"},
+        {
+          "properties": {
+            "items": {
+              "type": ["array", "null"],
+              "items": {"$ref": "#/$defs/acl"}
+            }
+          }
+        }
+      ]
+    },
+    "section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "started_at", "finished_at", "items", "error"],
+      "properties": {
+        "status": {
+          "enum": ["success", "failed"]
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "finished_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "items": {
+          "type": ["array", "null"]
+        },
+        "error": {
+          "oneOf": [
+            {"$ref": "#/$defs/error"},
+            {"type": "null"}
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {"status": {"const": "success"}},
+            "required": ["status"]
+          },
+          "then": {
+            "properties": {
+              "items": {"type": "array"},
+              "error": {"type": "null"}
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {"status": {"const": "failed"}},
+            "required": ["status"]
+          },
+          "then": {
+            "properties": {
+              "items": {"type": "null"},
+              "error": {"$ref": "#/$defs/error"}
+            }
+          }
+        }
+      ]
+    }
+  }
+}

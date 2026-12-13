@@ -199,6 +199,7 @@ def test_unified_config_rejects_elasticsearch_urls_containing_secrets(
 
 def test_collector_adapter_reads_credentials_only_from_environment(monkeypatch, raw_collection):
     from mlp.cli import _collect_kafka
+    from mlp.collectors import kafka
 
     class ConnectionConfig:
         def __init__(self, **kwargs):
@@ -210,11 +211,9 @@ def test_collector_adapter_reads_credentials_only_from_environment(monkeypatch, 
         assert settings.cluster_name == "demo"
         return SimpleNamespace(status="success", to_dict=lambda: raw_collection)
 
-    monkeypatch.setitem(
-        sys.modules, "kafka_metadata_collector", SimpleNamespace(
-            ConnectionConfig=ConnectionConfig, collect=collect
-        )
-    )
+    monkeypatch.setitem(sys.modules, "confluent_kafka.admin", SimpleNamespace())
+    monkeypatch.setattr(kafka, "ConnectionConfig", ConnectionConfig)
+    monkeypatch.setattr(kafka, "collect", collect)
     monkeypatch.setenv("KAFKA_USERNAME", "test-key")
     monkeypatch.setenv("KAFKA_PASSWORD", "test-secret")
     status, payload = _collect_kafka(
@@ -224,9 +223,186 @@ def test_collector_adapter_reads_credentials_only_from_environment(monkeypatch, 
     assert payload == raw_collection
 
 
-def test_missing_collector_reports_full_install_instructions(monkeypatch):
+def test_missing_kafka_client_reports_install_instructions(monkeypatch):
     from mlp.cli import _collect_kafka
 
-    monkeypatch.setitem(sys.modules, "kafka_metadata_collector", None)
-    with pytest.raises(RuntimeError, match="full extra"):
+    monkeypatch.setitem(sys.modules, "confluent_kafka.admin", None)
+    with pytest.raises(RuntimeError, match="kafka or full extra"):
         _collect_kafka({})
+
+
+def test_unified_workflow_uses_builtin_collector(
+    tmp_path, monkeypatch, capsys, unified_config
+):
+    admin = pytest.importorskip("confluent_kafka.admin")
+    from unittest.mock import Mock
+
+    import mlp.cli as cli
+    from mlp.collectors.kafka import collection
+
+    client = Mock()
+    partition = SimpleNamespace(error=None, replicas=[1])
+    client.list_topics.return_value = SimpleNamespace(
+        cluster_id="demo-id",
+        topics={"orders": SimpleNamespace(error=None, partitions={0: partition})},
+    )
+    client.describe_acls.return_value.result.return_value = [
+        admin.AclBinding(
+            admin.ResourceType.TOPIC, "orders", admin.ResourcePatternType.LITERAL,
+            "User:producer", "*", admin.AclOperation.WRITE, admin.AclPermissionType.ALLOW,
+        )
+    ]
+
+    class Registry:
+        def publish_metadata(self, snapshot):
+            assert len(snapshot.topics) == 1
+            return {"indexed": 1}
+
+        def publish_lineage(self, graph):
+            assert len(graph.edges) == 1
+            return {"indexed": 1}
+
+    monkeypatch.setenv("KAFKA_USERNAME", "test-user")
+    monkeypatch.setenv("KAFKA_PASSWORD", "test-secret")
+    monkeypatch.setattr(collection, "create_client", lambda settings: client)
+    monkeypatch.setattr(cli, "_registry", lambda *args, **kwargs: Registry())
+    output = tmp_path / "output"
+    assert main(["run", "--config", str(unified_config), "--output-dir", str(output)]) == 0
+    assert json.loads(capsys.readouterr().out)["edges"] == 1
+    raw = json.loads((output / "collection.json").read_text(encoding="utf-8"))
+    assert raw["schema_version"] == "1.0"
+    assert raw["acls"]["items"][0]["operation"] == "WRITE"
+
+
+def test_collect_accepts_kafka_only_yaml_with_overrides(
+    tmp_path, monkeypatch, capsys, raw_collection
+):
+    import mlp.cli as cli
+
+    path = tmp_path / "kafka.yaml"
+    path.write_text(
+        "kafka:\n  cluster_name: file-cluster\n  bootstrap_servers: file-broker:9092\n",
+        encoding="utf-8",
+    )
+    calls = []
+    monkeypatch.setattr(cli, "_collect_kafka", lambda config: (
+        calls.append(config) or ("success", raw_collection)
+    ))
+    monkeypatch.setattr(cli, "_registry", lambda *args, **kwargs: pytest.fail("Unexpected registry"))
+    monkeypatch.setenv("MLP_KAFKA_CLUSTER_NAME", "env-cluster")
+    monkeypatch.setenv("MLP_KAFKA_BOOTSTRAP_SERVERS", "env-broker:9092")
+    monkeypatch.delenv("MLP_KAFKA_CA_LOCATION", raising=False)
+    monkeypatch.delenv("MLP_KAFKA_TIMEOUT", raising=False)
+    output = tmp_path / "collected.json"
+    assert main([
+        "metadata", "collect", "--config", str(path), "--cluster-name", "cli-cluster",
+        "--kafka-timeout", "12", "--output", str(output),
+    ]) == 0
+    assert calls == [{
+        "cluster_name": "cli-cluster", "bootstrap_servers": "env-broker:9092",
+        "ca_location": None, "timeout": 12.0,
+    }]
+    assert json.loads(output.read_text(encoding="utf-8")) == raw_collection
+    assert json.loads(capsys.readouterr().out) == raw_collection
+
+
+def test_collect_preserves_legacy_json_and_partial_status(tmp_path, monkeypatch, capsys):
+    import mlp.cli as cli
+
+    config = {"cluster_name": "legacy", "bootstrap_servers": "broker:9092"}
+    path = tmp_path / "kafka.json"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    result = {"status": "partial"}
+    calls = []
+    monkeypatch.setattr(cli, "_collect_kafka", lambda value: (
+        calls.append(value) or ("partial", result)
+    ))
+    monkeypatch.setenv("MLP_KAFKA_CLUSTER_NAME", "must-not-override-legacy")
+    output = tmp_path / "partial.json"
+    assert main(["metadata", "collect", "--config", str(path), "--output", str(output)]) == 1
+    assert calls == [config]
+    assert json.loads(output.read_text(encoding="utf-8")) == result
+    assert json.loads(capsys.readouterr().out) == result
+
+
+@pytest.mark.parametrize("kind", ["metadata", "lineage"])
+def test_individual_publication_uses_unified_settings_and_overrides(
+    tmp_path, monkeypatch, capsys, unified_config, raw_collection, kind
+):
+    import mlp.cli as cli
+    from mlp.ingest import normalize_collection
+    from mlp.lineage import generate_lineage
+
+    data = tmp_path / f"{kind}.json"
+    if kind == "metadata":
+        payload = raw_collection
+        args = ["metadata", "publish", "--input", str(data)]
+    else:
+        payload = generate_lineage(normalize_collection(raw_collection)).to_dict()
+        args = ["lineage", "publish", "--graph", str(data)]
+    data.write_text(json.dumps(payload), encoding="utf-8")
+    calls = []
+
+    class Registry:
+        def publish_metadata(self, snapshot):
+            calls.append(("publish", snapshot.collection_id))
+            return {"indexed": 1}
+
+        def publish_lineage(self, graph):
+            calls.append(("publish", graph.run_id))
+            return {"indexed": 1}
+
+    def fake_registry(url, prefix, *, ca_certs=None):
+        calls.append(("registry", url, prefix, ca_certs))
+        return Registry()
+
+    monkeypatch.setattr(cli, "_registry", fake_registry)
+    monkeypatch.setenv("MLP_ELASTICSEARCH_INDEX_PREFIX", "env-prefix")
+    assert main(args + [
+        "--config", str(unified_config), "--elasticsearch", "https://cli.example:443",
+        "--elasticsearch-ca-certs", "ca.pem",
+    ]) == 0
+    assert calls == [
+        ("registry", "https://cli.example:443", "env-prefix", "ca.pem"),
+        ("publish", raw_collection["collection_id"]),
+    ]
+    assert json.loads(capsys.readouterr().out) == {"indexed": 1}
+
+
+def test_legacy_publication_still_defaults_to_mlp_prefix(
+    monkeypatch, capsys, raw_collection, tmp_path
+):
+    import mlp.cli as cli
+
+    path = tmp_path / "collection.json"
+    path.write_text(json.dumps(raw_collection), encoding="utf-8")
+    calls = []
+
+    class Registry:
+        def publish_metadata(self, snapshot):
+            return {"indexed": 1}
+
+    def fake_registry(url, prefix, *, ca_certs=None):
+        calls.append((url, prefix, ca_certs))
+        return Registry()
+
+    monkeypatch.setattr(cli, "_registry", fake_registry)
+    monkeypatch.setenv("MLP_ELASTICSEARCH_INDEX_PREFIX", "ignored-without-config")
+    assert main(["metadata", "publish", "--input", str(path), "--elasticsearch", "https://es"]) == 0
+    assert calls == [("https://es", "mlp", None)]
+    assert json.loads(capsys.readouterr().out) == {"indexed": 1}
+
+
+def test_component_commands_reject_invalid_configuration(tmp_path, monkeypatch, capsys):
+    import mlp.cli as cli
+
+    path = tmp_path / "bad.yaml"
+    path.write_text("kafka:\n  unexpected: value\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "_collect_kafka", lambda *args: pytest.fail("Unexpected collection"))
+    assert main(["metadata", "collect", "--config", str(path)]) == 2
+    assert "Unsupported kafka configuration keys" in capsys.readouterr().err
+
+    path.write_text("kafka: {}\n", encoding="utf-8")
+    monkeypatch.delenv("MLP_KAFKA_CLUSTER_NAME", raising=False)
+    assert main(["metadata", "collect", "--config", str(path)]) == 2
+    assert "kafka.cluster_name" in capsys.readouterr().err

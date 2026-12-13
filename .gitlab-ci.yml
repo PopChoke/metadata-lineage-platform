@@ -5,7 +5,7 @@ validate:
   image: python:3.12
   stage: validate
   script:
-    - python -m pip install -e ".[dev,excel]"
+    - python -m pip install -e ".[dev,full]"
     - python -m pytest
     - python -m ruff check .
     - python -m build

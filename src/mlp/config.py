@@ -32,6 +32,14 @@ class ElasticsearchSettings:
 
 
 @dataclass(frozen=True)
+class KafkaSettings:
+    cluster_name: str
+    bootstrap_servers: str
+    ca_location: str | None
+    timeout: float
+
+
+@dataclass(frozen=True)
 class WorkflowSettings:
     cluster_name: str
     bootstrap_servers: str
@@ -139,9 +147,8 @@ def elasticsearch_settings(config: dict[str, dict[str, Any]], args: Any) -> Elas
     return ElasticsearchSettings(url, prefix, ca_certs)
 
 
-def workflow_settings(config: dict[str, dict[str, Any]], args: Any) -> WorkflowSettings:
+def kafka_settings(config: dict[str, dict[str, Any]], args: Any) -> KafkaSettings:
     kafka = config["kafka"]
-    execution = config["execution"]
     cluster = _string(
         _value(args.cluster_name, ("MLP_KAFKA_CLUSTER_NAME",), kafka, "cluster_name", None),
         "kafka.cluster_name",
@@ -167,6 +174,13 @@ def workflow_settings(config: dict[str, dict[str, Any]], args: Any) -> WorkflowS
         raise ValueError("kafka.timeout must be between 1 and 300 seconds") from exc
     if not math.isfinite(timeout) or not 1 <= timeout <= 300:
         raise ValueError("kafka.timeout must be between 1 and 300 seconds")
+    assert cluster is not None and servers is not None
+    return KafkaSettings(cluster, servers, ca, timeout)
+
+
+def workflow_settings(config: dict[str, dict[str, Any]], args: Any) -> WorkflowSettings:
+    kafka = kafka_settings(config, args)
+    execution = config["execution"]
     output = _string(
         _value(
             args.output_dir, ("MLP_OUTPUT_DIR",), execution, "output_dir",
@@ -179,12 +193,12 @@ def workflow_settings(config: dict[str, dict[str, Any]], args: Any) -> WorkflowS
         "execution.rules",
         optional=True,
     )
-    assert cluster is not None and servers is not None and output is not None
+    assert output is not None
     return WorkflowSettings(
-        cluster,
-        servers,
-        ca,
-        timeout,
+        kafka.cluster_name,
+        kafka.bootstrap_servers,
+        kafka.ca_location,
+        kafka.timeout,
         elasticsearch_settings(config, args),
         output,
         rules,

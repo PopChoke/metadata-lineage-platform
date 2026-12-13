@@ -12,7 +12,7 @@ It is **not production-ready**. A Kafka-to-Elasticsearch workflow has passed on 
 
 ```mermaid
 flowchart LR
-  K["Kafka / YAML artifacts"] --> C["kafka-metadata-collector"]
+  K["Kafka"] --> C["MLP Kafka collector"]
   C --> N["Contract 1.0 validation and normalization"]
   N --> R["Elasticsearch metadata documents"]
   N --> I["ACL interpretation and identity mappings"]
@@ -22,43 +22,39 @@ flowchart LR
   G --> X["JSON / CSV / Excel / GraphML / Mermaid"]
 ```
 
-The collector remains in its existing repository and keeps its public Python API. This project consumes its JSON contract and optionally calls its installed Python package. Business rules and graph generation run offline. Principals are retained as authorization endpoints but are excluded as traversal bridges, so a shared account cannot establish a topic-to-topic transformation.
+MLP includes a modular Kafka collector that produces the existing raw contract 1.0.
+The separately maintained `kafka-metadata-collector` package and its public API remain
+unchanged, but are not required to install or run MLP. Business rules and graph generation
+run offline. Principals are retained as authorization endpoints but are excluded as
+traversal bridges, so a shared account cannot establish a topic-to-topic transformation.
 
 ## Linux: install and run against your clusters
 
 Prerequisites: Python 3.10+, `venv`, pip, Git, network access to the package index
-and both clusters, and access to this repository and the separate
-`kafka-metadata-collector` repository. The collector's `confluent-kafka` dependency
+and both clusters, and access to this repository. The collector's `confluent-kafka` dependency
 contains native code; a compatible binary wheel and system libraries are needed on
 the target Linux architecture. Verify compatibility on the actual deployment.
 
-Clone this project and install MLP, the independent collector, and Excel support
-into one virtual environment. The collector source is pinned to a tested revision:
+Clone this project and install MLP with Kafka and Excel support in one virtual environment:
 
 ```bash
 git clone https://github.com/PopChoke/metadata-lineage-platform.git
 cd metadata-lineage-platform
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install --only-binary=confluent-kafka '.[full]' \
-  'kafka-metadata-collector @ git+https://github.com/PopChoke/kafka-metadata-collector.git@aebaa0b2859aba091c50ba43d274fa1dfd87c849'
+python -m pip install --only-binary=confluent-kafka '.[full]'
 mlp --help
 ```
 
 Git may request authentication if repository access requires it. Configure access
 through your Git credential manager or SSH; do not put credentials in the URL.
-`full` declares the collector version and Excel dependencies; the explicit Git
-reference supplies the collector while it is not available on the public package
-index. A deployment can instead install `.[full]` using a trusted package index
-or a pre-provisioned wheel directory containing MLP, the collector and all
-dependencies for the target platform. For example, to install from such a
-wheelhouse without contacting an index:
+`full` installs the native Kafka client and Excel dependencies; `kafka` installs
+only the Kafka client. To install from a pre-provisioned wheelhouse containing MLP
+and all dependencies for the target platform without contacting an index:
 
 ```bash
 python -m pip install --no-index --find-links /path/to/wheels 'metadata-lineage-platform[full]'
 ```
-
-Keep the collector as a separate package; it is not copied into MLP.
 
 Create your own configuration outside the checkout and edit the endpoint values:
 
@@ -110,21 +106,14 @@ Python 3.10+:
 ```powershell
 py -3 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -e ".[dev,excel]"
+python -m pip install -e ".[dev,full]"
 python -m pytest
 python -m mlp.cli --help
 ```
 
-The `full` extra works on Windows as well. If the collector is not available from
-your package index, provide a trusted collector wheel or Git source explicitly as
-in the Linux example. For development, a separately checked-out collector can be
-installed in the same environment:
-
-```powershell
-python -m pip install -e C:\path\to\kafka-metadata-collector
-```
-
-The project does not manipulate `PYTHONPATH`, copy collector sources, or change Kafka resources. Set `KAFKA_USERNAME` and `KAFKA_PASSWORD` through a secret manager; never put credentials in configuration files.
+The `full` extra works on Windows as well. The project does not manipulate
+`PYTHONPATH` or change Kafka resources. Set `KAFKA_USERNAME` and `KAFKA_PASSWORD`
+through a secret manager; never put credentials in configuration files.
 
 ## Configure a Kafka-to-Elasticsearch workflow
 
@@ -228,9 +217,11 @@ tunnel also grants access to whoever can connect to its local forwarded port.
 
 ## CLI
 
-- `mlp metadata collect --config cluster.json` uses the independently installed collector; writes its contract JSON to stdout.
+- `mlp metadata collect --config mlp.yaml [--output collection.json]` collects Kafka only, without Elasticsearch; writes contract JSON to stdout.
+- `mlp metadata collect --config cluster.json` retains support for the legacy Kafka-only JSON configuration.
 - `mlp metadata validate --input collection.json` rejects partial/failed snapshots.
 - `mlp metadata publish --input collection.json --elasticsearch https://localhost:9200` publishes individually-addressable metadata documents.
+- `mlp metadata publish --input collection.json --config mlp.yaml` uses the unified Elasticsearch configuration.
 - `mlp registry install-templates --elasticsearch https://localhost:9200` installs keyword/date mappings before first publication (requires index-template privileges).
 - `mlp registry install-templates --config mlp.yaml` uses the Elasticsearch settings in the unified file.
 - `mlp lineage generate --input collection.json --output graph.json [--rules rules.json]`
@@ -238,13 +229,26 @@ tunnel also grants access to whoever can connect to its local forwarded port.
 - `mlp lineage access --graph graph.json --resource <topic-or-principal-id-or-name>` returns direct authorization evidence.
 - `mlp lineage export --graph graph.json --format json|csv|excel|graphml|mermaid --output <path>`
 - `mlp lineage publish --graph graph.json --elasticsearch <url>`
+- `mlp lineage publish --graph graph.json --config mlp.yaml`
 - `mlp quality check --input collection.json [--rules rules.json]`
 - `mlp impact analyze --graph graph.json --scenario scenario.json --output impact.json`
 - `mlp run --input collection.json --output-dir artifacts/run [--elasticsearch <url>]`
 - `mlp run --config mlp.yaml` collects Kafka and publishes metadata and lineage.
 - `mlp explore --results artifacts/run [--port 8765]` opens a read-only local explorer for a completed run.
 
-Example collection config is a JSON object with `cluster_name`, `bootstrap_servers`, optional `ca_location`, and optional `timeout`. Credentials are environment-only. Explicit application resolution uses a JSON `principal_applications` map; the empty generic and Infrabel configurations intentionally invent no ownership.
+Collection accepts a unified YAML file containing only the `kafka` section; Elasticsearch
+is not required. The same Kafka CLI and `MLP_KAFKA_*` overrides as `mlp run` apply.
+The legacy JSON collection config is an object with `cluster_name`, `bootstrap_servers`,
+optional `ca_location`, and optional `timeout`; it accepts Kafka CLI overrides but does
+not apply `MLP_KAFKA_*` overrides. Collection writes results to stdout and, when requested,
+to `--output`, including partial or failed results; its exit codes are 0, 1, and 2 for
+success, partial, and failed respectively. Incomplete results cannot be normalized or
+published as authoritative snapshots. Protect all result files.
+
+Publication using `--config` applies the Elasticsearch precedence described above; the
+existing direct `--elasticsearch` commands remain available. Credentials are environment-only.
+Explicit application resolution uses a JSON `principal_applications` map; the empty generic
+and Infrabel configurations intentionally invent no ownership.
 
 Elasticsearch authentication is configured with either `ELASTICSEARCH_API_KEY` or `ELASTICSEARCH_USERNAME` plus `ELASTICSEARCH_PASSWORD`. Credentials require an `https://` endpoint. Set `ELASTICSEARCH_CA_CERTS` for a private certificate authority; certificate verification stays enabled.
 
