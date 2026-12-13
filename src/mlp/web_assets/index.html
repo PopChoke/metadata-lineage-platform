@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lineage Explorer | Metadata &amp; Lineage Platform</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="#overview" aria-label="Metadata and Lineage Platform overview">
+        <span class="brand-mark" aria-hidden="true">M<span>.</span></span>
+        <span><strong>METADATA</strong><small>LINEAGE PLATFORM</small></span>
+      </a>
+      <div class="sidebar-label">WORKSPACE</div>
+      <nav class="navigation" aria-label="Main navigation">
+        <a class="nav-link active" href="#overview"><span aria-hidden="true">&#9635;</span> Overview</a>
+        <a class="nav-link" href="#lineage"><span aria-hidden="true">&#9672;</span> Lineage explorer</a>
+        <a class="nav-link" href="#quality"><span aria-hidden="true">&#9673;</span> Data quality</a>
+      </nav>
+      <div class="sidebar-foot">
+        <span class="local-dot"></span>
+        <div><strong>Local session</strong><small>Read-only artifacts</small></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="breadcrumb">WORKSPACE <span>/</span> <strong>LINEAGE EXPLORER</strong></div>
+        <span class="status-pill"><span class="local-dot"></span> Local &amp; offline</span>
+      </header>
+
+      <div class="page-content">
+        <section id="overview" class="page-heading">
+          <div>
+            <div class="eyebrow"><span class="eyebrow-line"></span> KAFKA METADATA</div>
+            <h1>Lineage explorer<span class="heading-dot">.</span></h1>
+            <p>Understand access relationships and trace each one back to its evidence.</p>
+          </div>
+          <div class="run-card">
+            <span class="run-label">CURRENT CLUSTER</span>
+            <strong id="cluster-name">Loading...</strong>
+            <span class="run-id" id="run-id"></span>
+          </div>
+        </section>
+
+        <div class="notice">
+          <span class="notice-icon" aria-hidden="true">i</span>
+          <p><strong>Authorization is not observed traffic.</strong> Kafka ACLs describe potential
+          access within the collected scope. Missing evidence does not prove inactivity.</p>
+        </div>
+
+        <section class="metrics" aria-label="Snapshot overview">
+          <article class="metric-card"><span class="metric-icon topic-icon">T</span><div><span class="metric-name">TOPICS</span><strong id="metric-topics">-</strong><small>Kafka resources</small></div></article>
+          <article class="metric-card"><span class="metric-icon principal-icon">P</span><div><span class="metric-name">PRINCIPALS</span><strong id="metric-principals">-</strong><small>Authorized identities</small></div></article>
+          <article class="metric-card"><span class="metric-icon edge-icon">&#8599;</span><div><span class="metric-name">RELATIONSHIPS</span><strong id="metric-edges">-</strong><small>Evidence-backed edges</small></div></article>
+          <article class="metric-card"><span class="metric-icon quality-icon">!</span><div><span class="metric-name">QUALITY FINDINGS</span><strong id="metric-findings">-</strong><small>Items to review</small></div></article>
+        </section>
+
+        <section id="lineage" class="section-block">
+          <div class="section-heading">
+            <div><div class="section-kicker">EXPLORE CONNECTIONS</div><h2>Lineage explorer</h2><p>Select a resource or relationship to inspect its evidence.</p></div>
+            <span class="scope-badge">DIRECT CONNECTIONS</span>
+          </div>
+
+          <div class="toolbar">
+            <label class="search-wrap"><span aria-hidden="true">&#9906;</span><span class="sr-only">Search resources</span><input id="search" type="search" placeholder="Search resources by name or ID..." autocomplete="off"></label>
+            <label class="select-wrap"><span class="sr-only">Resource type</span><select id="type-filter"><option value="all">All resource types</option><option value="topic">Topics</option><option value="principal">Principals</option><option value="application">Applications</option></select></label>
+            <button type="button" class="button button-secondary" id="clear-focus" hidden>Clear focus</button>
+          </div>
+
+          <div class="explorer-grid">
+            <div class="graph-card">
+              <div class="card-header">
+                <div><h3>Relationship graph</h3><span id="graph-status" class="muted" role="status">Loading results...</span></div>
+                <div class="legend"><span><i class="legend-write"></i> WRITE</span><span><i class="legend-read"></i> READ</span></div>
+              </div>
+              <div id="graph-error" class="empty-state" hidden></div>
+              <div class="graph-viewport" id="graph-viewport">
+                <svg id="graph" role="group" aria-label="Direct resource authorization graph"></svg>
+              </div>
+              <div class="graph-footer"><span><i class="dot dot-principal"></i> Principal</span><span><i class="dot dot-topic"></i> Topic</span><span><i class="dot dot-application"></i> Application</span><span class="graph-tip">Select a node or edge to explore</span></div>
+            </div>
+            <aside class="inspector-card" aria-live="polite">
+              <div class="card-header inspector-heading"><div><h3>Details &amp; evidence</h3><span class="muted">Explain a relationship</span></div><span class="inspector-mark">&#8599;</span></div>
+              <div id="inspector" class="inspector-body"></div>
+            </aside>
+          </div>
+        </section>
+
+        <section class="lower-grid">
+          <div class="resource-card">
+            <div class="card-header"><div><h3>Resources</h3><span class="muted">Select an item to focus its direct connections</span></div><span id="resource-count" class="counter">0</span></div>
+            <div id="resource-list" class="resource-list"></div>
+          </div>
+          <div id="quality" class="quality-card">
+            <div class="card-header"><div><h3>Quality findings</h3><span class="muted">Review limitations and missing evidence</span></div><span id="quality-count" class="counter">0</span></div>
+            <div id="quality-list" class="quality-list"></div>
+          </div>
+        </section>
+        <footer class="footer"><span>METADATA &amp; LINEAGE PLATFORM</span><span>Read-only exploration of local artifacts</span></footer>
+      </div>
+    </main>
+  </div>
+  <div id="fatal-error" class="fatal-error" role="alert" hidden></div>
+</body>
+</html>

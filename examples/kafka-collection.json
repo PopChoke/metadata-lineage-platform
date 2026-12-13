@@ -1,0 +1,6 @@
+{
+  "cluster_name": "dev",
+  "bootstrap_servers": "broker1:9093",
+  "timeout": 30
+}
+

@@ -1,0 +1,64 @@
+{
+  "schema_version": "1.0",
+  "collection_id": "f4e74d5d-6a50-4a2c-ae34-27b0fa71ef54",
+  "cluster_name": "demo",
+  "cluster_id": "demo-cluster",
+  "started_at": "2026-01-01T10:00:00+00:00",
+  "finished_at": "2026-01-01T10:00:01+00:00",
+  "status": "success",
+  "topics": {
+    "status": "success",
+    "started_at": "2026-01-01T10:00:00+00:00",
+    "finished_at": "2026-01-01T10:00:01+00:00",
+    "items": [
+      {"name": "demo-orders", "partition_count": 3, "replication_factors": [3]},
+      {"name": "demo-events", "partition_count": 2, "replication_factors": [3]}
+    ],
+    "error": null
+  },
+  "acls": {
+    "status": "success",
+    "started_at": "2026-01-01T10:00:00+00:00",
+    "finished_at": "2026-01-01T10:00:01+00:00",
+    "items": [
+      {
+        "resource_type": "TOPIC",
+        "resource_name": "demo-orders",
+        "resource_pattern_type": "LITERAL",
+        "principal": "User:producer-service",
+        "host": "*",
+        "operation": "WRITE",
+        "permission_type": "ALLOW"
+      },
+      {
+        "resource_type": "TOPIC",
+        "resource_name": "demo-orders",
+        "resource_pattern_type": "LITERAL",
+        "principal": "User:consumer-service",
+        "host": "*",
+        "operation": "READ",
+        "permission_type": "ALLOW"
+      },
+      {
+        "resource_type": "TOPIC",
+        "resource_name": "demo-events",
+        "resource_pattern_type": "PREFIXED",
+        "principal": "User:shared-service",
+        "host": "*",
+        "operation": "ALL",
+        "permission_type": "ALLOW"
+      },
+      {
+        "resource_type": "TOPIC",
+        "resource_name": "demo-events",
+        "resource_pattern_type": "LITERAL",
+        "principal": "User:unresolved",
+        "host": "*",
+        "operation": "READ",
+        "permission_type": "DENY"
+      }
+    ],
+    "error": null
+  }
+}
+
