@@ -24,7 +24,86 @@ flowchart LR
 
 The collector remains in its existing repository and keeps its public Python API. This project consumes its JSON contract and optionally calls its installed Python package. Business rules and graph generation run offline. Principals are retained as authorization endpoints but are excluded as traversal bridges, so a shared account cannot establish a topic-to-topic transformation.
 
-## Install and validate
+## Linux: install and run against your clusters
+
+Prerequisites: Python 3.10+, `venv`, pip, Git, network access to the package index
+and both clusters, and access to this repository and the separate
+`kafka-metadata-collector` repository. The collector's `confluent-kafka` dependency
+contains native code; a compatible binary wheel and system libraries are needed on
+the target Linux architecture. Verify compatibility on the actual deployment.
+
+Clone this project and install MLP, the independent collector, and Excel support
+into one virtual environment. The collector source is pinned to a tested revision:
+
+```bash
+git clone https://github.com/PopChoke/metadata-lineage-platform.git
+cd metadata-lineage-platform
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --only-binary=confluent-kafka '.[full]' \
+  'kafka-metadata-collector @ git+https://github.com/PopChoke/kafka-metadata-collector.git@aebaa0b2859aba091c50ba43d274fa1dfd87c849'
+mlp --help
+```
+
+Git may request authentication if repository access requires it. Configure access
+through your Git credential manager or SSH; do not put credentials in the URL.
+`full` declares the collector version and Excel dependencies; the explicit Git
+reference supplies the collector while it is not available on the public package
+index. A deployment can instead install `.[full]` using a trusted package index
+or a pre-provisioned wheel directory containing MLP, the collector and all
+dependencies for the target platform. For example, to install from such a
+wheelhouse without contacting an index:
+
+```bash
+python -m pip install --no-index --find-links /path/to/wheels 'metadata-lineage-platform[full]'
+```
+
+Keep the collector as a separate package; it is not copied into MLP.
+
+Create your own configuration outside the checkout and edit the endpoint values:
+
+```bash
+cp examples/mlp.example.yaml "$HOME/mlp-config.yaml"
+# Edit $HOME/mlp-config.yaml with your preferred editor.
+```
+
+Use your Kafka `host:port` bootstrap addresses without a URL scheme and your
+Elasticsearch HTTPS URL. The current collector supports **SASL_SSL / PLAIN only**;
+other Kafka authentication mechanisms are not supported. Provide an optional CA
+path if the system trust store does not trust a cluster's certificate. The Kafka
+identity must be authorized to list the intended topics and describe ACLs.
+Elasticsearch needs template-management privileges for setup and index
+creation/write privileges for publication. Cluster visibility depends on the
+identity and authorizer; a successful collection does not prove complete visibility.
+
+Inject secrets through a secret manager or the process environment. For an
+interactive Bash session with an Elasticsearch API key, for example:
+
+```bash
+read -rsp 'Kafka username: ' KAFKA_USERNAME; echo
+read -rsp 'Kafka password: ' KAFKA_PASSWORD; echo
+read -rsp 'Elasticsearch API key: ' ELASTICSEARCH_API_KEY; echo
+export KAFKA_USERNAME KAFKA_PASSWORD ELASTICSEARCH_API_KEY
+
+mlp registry install-templates --config "$HOME/mlp-config.yaml"
+mlp run --config "$HOME/mlp-config.yaml"
+mlp explore --results artifacts/run
+```
+
+Open the address printed by `mlp explore`, and stop it with `Ctrl+C`. If MLP runs
+on a remote Linux host, an SSH tunnel such as
+`ssh -L 8765:127.0.0.1:8765 user@host` can forward the loopback-only explorer to
+your computer. Protect local result files and see the explorer security note below.
+The YAML's default output directory is relative to the current working directory.
+Use a unique output directory for each run if results must be retained. Remove
+the variables from the shell afterwards with
+`unset KAFKA_USERNAME KAFKA_PASSWORD ELASTICSEARCH_API_KEY`.
+
+The workflow is not yet validated against every Kafka or Elasticsearch deployment;
+see [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md). For an offline synthetic demo,
+install the base package without `full` and use the offline commands below.
+
+## Windows and development installation
 
 Python 3.10+:
 
@@ -36,7 +115,10 @@ python -m pytest
 python -m mlp.cli --help
 ```
 
-The separate collector package must be installed before live collection. From a checked-out collector repository:
+The `full` extra works on Windows as well. If the collector is not available from
+your package index, provide a trusted collector wheel or Git source explicitly as
+in the Linux example. For development, a separately checked-out collector can be
+installed in the same environment:
 
 ```powershell
 python -m pip install -e C:\path\to\kafka-metadata-collector
@@ -58,7 +140,7 @@ elasticsearch:
   url: https://elasticsearch.example:443
   index_prefix: mlptest-cloud
 execution:
-  output_dir: artifacts
+  output_dir: artifacts/run
 ```
 
 Set `KAFKA_USERNAME` and `KAFKA_PASSWORD` in the process environment. For Elasticsearch,
@@ -141,7 +223,8 @@ topic-to-topic transformations. For large graphs, narrow the search or select a 
 The explorer reads only the two local files at startup; it does not connect to Kafka or
 Elasticsearch and does not update files. Restart it after a new run. These artifacts may
 contain sensitive metadata. The server binds to loopback without authentication: other
-local users able to connect can read the displayed data while it is running.
+local users able to connect can read the displayed data while it is running. An SSH
+tunnel also grants access to whoever can connect to its local forwarded port.
 
 ## CLI
 

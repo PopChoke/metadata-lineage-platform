@@ -222,3 +222,11 @@ def test_collector_adapter_reads_credentials_only_from_environment(monkeypatch, 
     )
     assert status == "success"
     assert payload == raw_collection
+
+
+def test_missing_collector_reports_full_install_instructions(monkeypatch):
+    from mlp.cli import _collect_kafka
+
+    monkeypatch.setitem(sys.modules, "kafka_metadata_collector", None)
+    with pytest.raises(RuntimeError, match="full extra"):
+        _collect_kafka({})

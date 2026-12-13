@@ -19,4 +19,14 @@ jobs:
       - run: python -m pytest
       - run: python -m ruff check .
       - run: python -m build
+      - name: Smoke test installed wheel
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/mlp-wheel"
+          wheel=$(echo "$GITHUB_WORKSPACE"/dist/*.whl)
+          "$RUNNER_TEMP/mlp-wheel/bin/python" -m pip install "${wheel}[excel]"
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/mlp-wheel/bin/python" -c "from importlib.resources import files; p = files('mlp').joinpath('web_assets'); assert all(p.joinpath(n).is_file() for n in ('index.html', 'app.css', 'app.js'))"
+          "$RUNNER_TEMP/mlp-wheel/bin/mlp" run --input "$GITHUB_WORKSPACE/examples/raw-metadata.json" --output-dir "$RUNNER_TEMP/mlp-results"
+          "$RUNNER_TEMP/mlp-wheel/bin/mlp" lineage export --graph "$RUNNER_TEMP/mlp-results/lineage.json" --format excel --output "$RUNNER_TEMP/mlp-results/lineage.xlsx"
 

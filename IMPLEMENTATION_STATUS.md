@@ -14,13 +14,14 @@ Status definitions follow the master prompt. `VALIDATED` requires direct evidenc
 | Local visual explorer | INTEGRATION_TESTED | Loopback HTTP/API and browser interactions tested using synthetic artifacts; existing live result files accepted locally. Read-only and unauthenticated. |
 | Elasticsearch publication and history lookup | INTEGRATION_TESTED | Elasticsearch 9.7.0: synthetic templates, bulk publishing, manifests, retrieval, idempotent retry, evidence and per-item failure validated. Comparison and concurrency remain open. |
 | Collector live CLI integration | INTEGRATION_TESTED | `run --config` invoked the separately installed collector against a Confluent Cloud test cluster. |
+| Portable full installation | IMPLEMENTED | Full extra and pinned collector installation tested in a clean Windows environment; Linux wheel smoke test added to CI but not yet run. |
 | API, historical comparisons, migration coverage | NOT_STARTED | See roadmap and known limitations. |
-| Focused automated suite | UNIT_TESTED | Offline: 37 passed, 1 opt-in live test skipped. Earlier Elasticsearch integration: 1 passed. Windows/Python 3.12. |
+| Focused automated suite | UNIT_TESTED | Offline: 38 passed, 1 opt-in live test skipped. Earlier Elasticsearch integration: 1 passed. Windows/Python 3.12. |
 | Lint | VALIDATED | `python -m ruff check .`: passed. |
 | Distribution build | VALIDATED | `python -m build`: wheel and source distribution built locally; explorer assets included. |
 | End-to-end offline CLI | UNIT_TESTED | Synthetic contract through quality, lineage, ACL access, Excel export, and direct impact paths. |
 | Wheel install | VALIDATED | Earlier clean install validated offline run and Excel export; current wheel installed separately with system dependencies and its explorer assets and server verified. |
-| Local repository setup | IMPLEMENTED | Initialized `main` in the new workspace; no remote or commit configured. Existing collector repository remains unchanged. |
+| Local repository setup | IMPLEMENTED | `main` tracks the project's GitHub repository. The collector remains a separate package and repository. |
 | Live Kafka-to-Elasticsearch workflow | INTEGRATION_TESTED | Read-only Kafka collection, publication, manifest retrieval, ACL round-trip, edge evidence, and Excel export succeeded on test clusters. Kafka CLI inventory and ACL completeness comparison remains outstanding. |
 | Production readiness | DEFERRED | Do not claim until all critical gaps and acceptance criteria are evidenced. |
 

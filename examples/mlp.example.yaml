@@ -4,13 +4,13 @@ kafka:
   cluster_name: cloud-test
   bootstrap_servers: broker.example:9092
   timeout: 30
-  # ca_location: C:\certificates\kafka-ca.pem
+  # ca_location: /path/to/kafka-ca.pem
 
 elasticsearch:
   url: https://elasticsearch.example:443
   index_prefix: mlptest-cloud
-  # ca_certs: C:\certificates\elasticsearch-ca.pem
+  # ca_certs: /path/to/elasticsearch-ca.pem
 
 execution:
-  output_dir: artifacts
-  # rules: config\generic\rules.json
+  output_dir: artifacts/run
+  # rules: config/generic/rules.json

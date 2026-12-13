@@ -118,7 +118,8 @@ def _collect_kafka(config: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         from kafka_metadata_collector import ConnectionConfig, collect
     except ImportError as exc:
         raise RuntimeError(
-            "Install the separate kafka-metadata-collector package before collecting"
+            "Install MLP with the full extra and a trusted kafka-metadata-collector "
+            "0.2.x distribution before collecting; see the installation instructions"
         ) from exc
     settings = ConnectionConfig(
         cluster_name=config["cluster_name"],
